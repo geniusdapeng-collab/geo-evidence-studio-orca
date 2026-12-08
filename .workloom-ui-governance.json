@@ -1,0 +1,41 @@
+{
+  "schemaVersion": "workloom.ui-governance-state/v1",
+  "dependency": "npm:typescript@5.9.3",
+  "yamlDependency": "npm:yaml@2.9.0",
+  "updatePolicy": "stable-upgrade-pr-only",
+  "files": {
+    "scripts/verify-ui-consumer.mjs": {
+      "sha256": "9c47487def36aafb3c25b59534690a1531c323c0f13d1cb4a0acf428d0682b9e"
+    },
+    "scripts/ui-governance-rules.mjs": {
+      "sha256": "2164c1acdc97653da5fbb04fb50437a4f107129cc81dfff58d1b38ce8b95c99c"
+    }
+  },
+  "industryExtensionPaths": [
+    "apps/*/src/App.tsx",
+    "apps/*/src/audio/**",
+    "apps/*/src/components/AgentAvatar.tsx",
+    "apps/*/src/components/Floor3D.tsx",
+    "apps/*/src/components/MateWelcome.tsx",
+    "apps/*/src/components/SimBanner.tsx",
+    "apps/*/src/components/SkillDistBanner.tsx",
+    "apps/*/src/components/Stage3D.tsx",
+    "apps/*/src/components/ValueCounters.tsx",
+    "apps/*/src/components/WelcomeCeremony.tsx",
+    "apps/*/src/components/hud/**",
+    "apps/*/src/components/loomball/**",
+    "apps/*/src/components/loommate/**",
+    "apps/*/src/components/mate-guide/**",
+    "apps/*/src/components/star-ring/**",
+    "apps/*/src/components/welcomeScripts.ts",
+    "apps/*/src/lib/**",
+    "apps/*/src/onboarding/**",
+    "apps/*/src/pages/**",
+    "apps/*/src/shell/**",
+    "apps/*/src/vendor/**",
+    "apps/*/src/voice/**",
+    "apps/*/vitest.config.ts",
+    "apps/*/vite.config.ts"
+  ],
+  "tolerateExtensionSnapshotOverlap": true
+}

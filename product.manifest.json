@@ -1,0 +1,34 @@
+{
+  "schemaVersion": "workloom.product/v1",
+  "productId": "geo-evidence-studio-orca",
+  "role": "industry",
+  "displayName": "GEO Evidence Studio ORCA",
+  "packageName": "geo-evidence-studio-orca",
+  "repository": "geniusdapeng-collab/geo-evidence-studio-orca",
+  "defaultBundle": "geo-growth",
+  "demoWorkspaceSlug": "geo-growth",
+  "demoMemberNo": "MEM-G01",
+  "release": {
+    "appId": "com.geniusdapeng.geoevidencestudio.orca",
+    "channel": "stable",
+    "artifactPrefix": "GEO Evidence Studio ORCA",
+    "website": "apps/site"
+  },
+  "desktop": {
+    "portOffset": 873
+  },
+  "clients": {
+    "bPc": {
+      "enabled": true,
+      "entry": "apps/web"
+    },
+    "bMobile": {
+      "enabled": true,
+      "entry": "apps/webb"
+    },
+    "cMobile": {
+      "enabled": true,
+      "entry": "apps/webc"
+    }
+  }
+}

@@ -1,0 +1,27 @@
+{
+  "schemaVersion": "workloom.repository/v1",
+  "logicalId": "geo-evidence-studio-orca",
+  "productId": "geo-evidence-studio-orca",
+  "lane": "config-only-discovered",
+  "primaryPlatform": "github",
+  "github": {
+    "repository": "geniusdapeng-collab/geo-evidence-studio-orca",
+    "url": "https://github.com/geniusdapeng-collab/geo-evidence-studio-orca",
+    "branch": "main"
+  },
+  "cnb": null,
+  "mirrorPolicy": {
+    "platform": "cnb",
+    "mode": "disabled",
+    "automaticProductSync": false,
+    "configBackupBranchPrefix": "workloom/config-backup/"
+  },
+  "baseSync": {
+    "receive": "none",
+    "reflux": "none"
+  },
+  "registry": {
+    "repository": "geniusdapeng-collab/workloom-im",
+    "path": "sync/repository-registry.json"
+  }
+}
