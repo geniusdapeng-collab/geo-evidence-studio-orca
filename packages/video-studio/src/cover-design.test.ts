@@ -350,3 +350,17 @@ describe("coverPrefersNightBackground（封面夜景意图）", () => {
     expect(coverPrefersNightBackground("")).toBe(false);
   });
 });
+
+it("诗词风景用宋体及留白，账号字体和色板仍优先", () => {
+  const poetry: CoverDesignInput = { ...input, archetype: "subject-led", theme: "文化诗词" };
+  const options = { headline: "落霞秋水", heroShotId: "SC-05" };
+  const plan = fallbackCoverPlan(poetry, options);
+  expect(plan.typography.fontId).toBe("noto-serif");
+  expect(plan.background.treatment).toBe("scrim");
+  expect(plan.person.enabled).toBe(false);
+  const pinned = fallbackCoverPlan({ ...poetry, accountProfile: {
+    account_id: "custom", visual_hammer: { fontId: "smiley-sans", palette: ["#FFFFFF", "#123456"] }
+  } }, options);
+  expect(pinned.typography.fontId).toBe("smiley-sans");
+  expect(pinned.typography.accentColor).toBe("#123456");
+});

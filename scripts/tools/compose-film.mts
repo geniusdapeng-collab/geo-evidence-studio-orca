@@ -149,6 +149,7 @@ console.log(`拼接 ${clips.length} 个镜头 → ${width}x${height} @${fps}fps�
 
 /* ---------- ① 归一化 ---------- */
 const normalized: string[] = [];
+const inputBindings = await Promise.all(clips.map(async path => ({ path, sha256: await sha256File(path) })));
 clips.forEach((clip, index) => {
   const target = join(temp, `norm-${String(index).padStart(2, "0")}.mp4`);
   /**
@@ -423,9 +424,18 @@ for (let index = 0; index < normalized.length; index += 1) {
 }
 const avPolicy = avSyncPolicyForClipCount(normalized.length);
 const avReport = evaluateAvSync(avSamples, avPolicy);
+for (const binding of inputBindings) {
+  if (await sha256File(binding.path) !== binding.sha256) throw new Error("COMPOSE_SOURCE_CHANGED: " + binding.path);
+}
+const outputVideoDurationSec = Number(run(FFPROBE, ["-v", "error", "-select_streams", "v:0",
+  "-show_entries", "stream=duration", "-of", "csv=p=0", out]).trim());
+if (!(outputVideoDurationSec > 0)) throw new Error("COMPOSE_OUTPUT_CLOCK_MISSING");
 const avReportPath = join(dirname(out), `${basename(out).replace(/\.mp4$/i, "")}.av-sync.json`);
 writeFileSync(avReportPath, `${JSON.stringify({
   ...avReport,
+  schemaVersion: "workloom.compose-timeline/v1", shotCount: normalized.length, inputBindings,
+  cuts: shotStarts.slice(1).map((at, index) => ({ enteringShot: index + 2, at: at * retimeFactor })),
+  timelineSeconds: shotDurations, outputVideoDurationSec,
   generatedAt: new Date().toISOString(),
   policy: avPolicy,
   sampleRate: avSyncSampleRate,

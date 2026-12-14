@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import { closeSync, constants, fstatSync, fsyncSync, linkSync, lstatSync, mkdirSync, openSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { resolveEraProfile, type ResolvedEraProfile } from "./era-profile.js";
-import { buildProducerReviewContract, reviewStage, type ProducerGateOptions, type ProducerReviewContracts, type ProducerVerdict } from "./producer-gate.js";
+import { buildProducerReviewContract, reviewStage, type ProducerGateOptions, type ProducerSfxOptions, type ProducerReviewOptions, type ProducerReviewContracts, type ProducerVerdict } from "./producer-gate.js";
 import type { SceneBible } from "./scene-bible.js";
 
 export interface FilmAuthorContext {
@@ -62,9 +62,15 @@ export function filmReviewContracts(source: FilmContractSource, shotId?: string)
   if (!selected.length || (shotId !== undefined && selected.length !== 1)) throw new Error("FILM_REVIEW_SCOPE_INVALID");
   return structuredClone({ shots: selected, eraProfile: source.eraProfile, ...(source.sceneBible === undefined ? {} : { sceneBible: source.sceneBible }) });
 }
+type FilmReviewer = (options: ProducerReviewOptions) => Promise<ProducerVerdict>;
+type SoundEffectReview = Omit<ProducerSfxOptions, "contracts">;
+type StandardReview = Omit<ProducerGateOptions, "contracts">;
+/** 音效评审必须显式携带非空量表，普通制片阶段沿用原有默认量表和入参。 */
+export function reviewFilmStage(source: FilmContractSource, options: SoundEffectReview, reviewer?: FilmReviewer): Promise<ProducerVerdict>;
+export function reviewFilmStage(source: FilmContractSource, options: StandardReview, reviewer?: FilmReviewer): Promise<ProducerVerdict>;
 /** A passed review without the exact author contract cannot become a stage receipt. */
-export async function reviewFilmStage(source: FilmContractSource, options: Omit<ProducerGateOptions, "contracts">,
-  reviewer: (options: ProducerGateOptions) => Promise<ProducerVerdict> = reviewStage): Promise<ProducerVerdict> {
+export async function reviewFilmStage(source: FilmContractSource, options: SoundEffectReview | StandardReview,
+  reviewer: FilmReviewer = reviewStage): Promise<ProducerVerdict> {
   if (options.projectId !== source.projectId) throw new Error("FILM_REVIEW_PROJECT_MISMATCH");
   const requested = options.context?.shotId;
   if (requested !== undefined && (typeof requested !== "string" || !requested)) throw new Error("FILM_REVIEW_SCOPE_INVALID");

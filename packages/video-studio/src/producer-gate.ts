@@ -31,6 +31,7 @@ export type ProducerStage =
   | "bgm"
   | "cover"
   | "master";
+type ProducerReviewStage = ProducerStage | "sfx";
 
 import { existsSync, readFileSync, rmSync, statSync, mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -67,7 +68,7 @@ export interface ProducerVerdict {
   /** Binds the exact supplied source contracts; absent means no structured contract was supplied. */
   contractHash?: string;
   evidence?: Array<{ path: string; sha256: string; scope: string }>;
-  stage: ProducerStage;
+  stage: ProducerReviewStage;
   approved: boolean;
   /** 0–100；硬闸失败为 0 */
   score: number;
@@ -206,6 +207,13 @@ export interface ProducerGateOptions {
   shrinkImage?: (path: string) => string | null;
 }
 
+/** 音效没有默认量表，必须随本次混音提供评审要点。 */
+export interface ProducerSfxOptions extends Omit<ProducerGateOptions, "stage" | "rubric"> {
+  stage: "sfx";
+  rubric: [string, ...string[]];
+}
+export type ProducerReviewOptions = ProducerGateOptions | ProducerSfxOptions;
+
 interface LlmConfig {
   baseUrl: string;
   apiKey: string;
@@ -264,7 +272,7 @@ async function parseJudgeJson(
   llm: LlmConfig,
   fetchImpl: typeof fetch,
   log: (line: string) => void,
-  stage: ProducerStage
+  stage: ProducerReviewStage
 ): Promise<Record<string, unknown>> {
   const stripped = raw.replace(/^```(?:json)?/m, "").replace(/```\s*$/m, "").trim();
   const tryParse = (text: string): Record<string, unknown> | null => {
@@ -347,7 +355,7 @@ async function repairJudgeShape(
   llm: LlmConfig,
   fetchImpl: typeof fetch,
   log: (line: string) => void,
-  stage: ProducerStage
+  stage: ProducerReviewStage
 ): Promise<JudgeResult | null> {
   log(`[producer][${stage}] 评审结果结构不合规，要求模型按 schema 自修复一次`);
   const res = await fetchImpl(`${llm.baseUrl}/chat/completions`, {
@@ -380,11 +388,11 @@ async function repairJudgeShape(
 /**
  * 评审一个环节。返回裁决；调用方按 `approved` 决定放行或重跑。
  */
-export async function reviewStage(options: ProducerGateOptions): Promise<ProducerVerdict> {
+export async function reviewStage(options: ProducerReviewOptions): Promise<ProducerVerdict> {
   const started = Date.now();
   const log = options.log ?? (() => undefined);
   const stage = options.stage;
-  const rubric = options.rubric ?? PRODUCER_RUBRICS[stage];
+  const rubric = stage === "sfx" ? options.rubric : options.rubric ?? PRODUCER_RUBRICS[stage];
   const hardFailures = options.deterministic.filter((c) => c.hard === true && (c.status === "failed" || (c.status === undefined && c.pass === false))).map((c) => `${c.id}：${c.detail}`);
   const softFailures = options.deterministic.filter((c) => c.pass === false).map((c) => `${c.id}：${c.detail}`);
 
@@ -414,6 +422,9 @@ export async function reviewStage(options: ProducerGateOptions): Promise<Produce
     issues: [...softFailures, reason], suggestions: ["补齐有效证据或修复评审组件后重跑本环节"],
     rerun: true, via, model, ms: Date.now() - started, reason, degraded: true, evidence
   });
+  if (stage === "sfx" && (!Array.isArray(rubric) || !rubric.length || rubric.some((line) => typeof line !== "string" || !line.trim()))) {
+    return reject("音效评审需要非空的评审要点");
+  }
   try { if (options.contracts !== undefined) contract = buildProducerReviewContract(options.contracts); }
   catch (error) {
     const verdict = reject(error instanceof Error ? error.message : String(error));

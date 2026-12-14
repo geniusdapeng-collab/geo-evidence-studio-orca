@@ -121,7 +121,7 @@ function arg(name: string, fallback = ""): string {
 const flag = (name: string) => process.argv.includes(name);
 const abs = (p: string) => (isAbsolute(p) ? p : resolve(REPO_ROOT, p));
 const stamp = () => new Date().toISOString();
-const log = (line: string): void => process.stdout.write(`[${stamp().slice(11, 19)}] ${line}\n`);
+const log = (line: string): boolean => process.stdout.write(`[${stamp().slice(11, 19)}] ${line}\n`);
 
 /* ================= 参数 ================= */
 
@@ -1011,7 +1011,7 @@ record({ stage: "scene-policy-audit", shotId: null, invoked: true, ok: scenePoli
     sourceSha256: scenePolicy?.sourceSha256 ?? null, selection: scenePolicySelection.reason,
     defects: scenePolicyReport?.defects ?? [], ratios: scenePolicyReport?.ratios ?? null }, verdict: null });
 if (scenePolicyReport && !scenePolicyReport.passed) {
-  log(`⛔ ${scenePolicy.title} 生成前门禁未通过（${scenePolicyReport.defects.length} 项）：${scenePolicyReport.defects.map((item) => `${item.shotId ?? "全片"}[${item.rule}] ${item.detail}`).join("；")}`);
+  log(`⛔ ${scenePolicyReport.policy.title} 生成前门禁未通过（${scenePolicyReport.defects.length} 项）：${scenePolicyReport.defects.map((item) => `${item.shotId ?? "全片"}[${item.rule}] ${item.detail}`).join("；")}`);
   process.exit(7);
 }
 const shotsSelected = ONLY.length > 0 ? shotlist.shots.filter((s) => ONLY.includes(s.shotId)) : shotlist.shots;
@@ -1186,7 +1186,7 @@ const totalSeconds = Number(shotlist.durationSeconds ?? shots.reduce((sum, s) =>
  * 逐刀 xfade 每刀吃掉 transitionDuration，15 刀 2.4s；compose 的 retime 目标与终审的时长判据都用它，
  * 保证"画面节拍网格"不被整片缩放（否则配乐卡点全乱，真机 4/15 命中）。
  */
-const expectedMasterSeconds = Number(Math.max(1, totalSeconds - transitionLoss).toFixed(3));
+let expectedMasterSeconds = Number(Math.max(1, totalSeconds - transitionLoss).toFixed(3));
 /** 剪辑网格（真实切点，秒）：配乐卡点与 BPM 反推的事实依据（去掉片尾那一个点） */
 const CUT_GRID: number[] = (() => {
   /**
@@ -1262,7 +1262,7 @@ function loadCharacterRegistry(): { defaultModel: string | null; aliases: Array<
   }
 }
 
-function loadCharacterRoot(root: string, library: Map<string, CharacterEntryLike>): void {
+function loadCharacterRoot(root: string, library: Map<string, CharacterEntryLike>): Map<string, CharacterEntryLike> {
   for (const name of readdirSync(root)) {
     const dir = join(root, name);
     const profileFile = join(dir, "profile.json");
@@ -4113,6 +4113,8 @@ if (STAGES.has("voice")) {
 }
 
 /* ---------- ④ 合成母版 ---------- */
+let reviewCuts: ReturnType<typeof import("./lib/film-review.mts").composedReviewCuts> = [];
+let reviewMasterIntro = 0;
 let master = join(POST_DIR, "master-raw.mp4");
 if (STAGES.has("compose") && DRY_RUN) {
   log("dry-run：跳过合成与本地逐镜增强，不产出可误认作正式 UHD 的视频");
@@ -4317,6 +4319,11 @@ if (STAGES.has("compose") && !DRY_RUN) {
         transitions: EFFECTIVE_CUT_TRANSITION ? { name: EFFECTIVE_CUT_TRANSITION, durationSec: CUT_TRANSITION_DURATION, at: EFFECTIVE_CUT_TRANSITION_AT } : null
       }, env: ENV, allowFallbackApprove: ALLOW_FALLBACK_APPROVE, log
     }) : null;
+    if (result.ok && verdict?.approved) {
+      const receipt = JSON.parse(readFileSync(master.replace(/\.mp4$/i, "") + ".av-sync.json", "utf8"));
+      const { composedReviewCuts } = await import("./lib/film-review.mts");
+      reviewCuts = composedReviewCuts(receipt, await sha256UhdAsset(master), requestedOrder, shots);
+    }
     record({
       stage: "compose", shotId: null, invoked: true, ok: Boolean(result.ok && verdict?.approved), cached: false,
       degraded: Boolean(verdict?.degraded), attempt: 1, ms: Date.now() - started, artifact: master,
@@ -4947,7 +4954,7 @@ if (STAGES.has("sfx") && existsSync(scored) && !DRY_RUN) {
       const before = measureLoudness(scored);
       const after = measureLoudness(out);
       const drift = before.lufs !== null && after.lufs !== null ? Math.abs(after.lufs - before.lufs) : null;
-      const verdict = await reviewStage({
+      const verdict = await reviewFilmStage(filmContractSource, {
         stage: "sfx", projectId: PROJECT,
         artifacts: [{ path: out, kind: "video", probe: probe(out) }, ...placements.slice(0, 6).map((p, i) => ({ path: files[i]!, kind: "audio" as const, note: `${p.kind}@${p.atSec}s` }))],
         rubric: [
@@ -5261,6 +5268,7 @@ if (STAGES.has("cover") && existsSync(colored)) {
     }
   }
   const designInput: CoverDesignInput = {
+    theme: coverKb.theme || COVER_THEME_ARG,
     title: shotlist.title,
     /** 真实成片时长（扣转场后的目标）：标题里的"XX 秒"必须与它一致（真机：写 48 秒而片子 51s → 打回） */
     durationSeconds: expectedMasterSeconds,
@@ -5978,44 +5986,33 @@ if (STAGES.has("cover") && existsSync(colored)) {
    * （轻微推近，避免"完全静止"）再接正片，输出 `<项目>-with-cover.mp4`。
    * 用 `--no-open-with-cover` 可关掉（平台若要求纯正片版本）。
    */
-  if (coverApproved && !flag("--no-open-with-cover") && existsSync(coverPng) && existsSync(scored)) {
+  if (coverApproved && !flag("--no-open-with-cover") && !DRY_RUN) {
+    if (!existsSync(coverPng) || !existsSync(scored)) throw new Error("FILM_COVER_INPUT_MISSING");
+    rememberInputs("cover-intro", [scored, coverPng]);
     try {
       const card = join(coverDir, "cover-card.mp4");
-      const oversampleWidth = Math.round(OUTPUT_SIZE.width * 1.1 / 2) * 2;
-      const oversampleHeight = Math.round(OUTPUT_SIZE.height * 1.1 / 2) * 2;
-      run(FFMPEG, ["-y", "-loop", "1", "-t", "1.2", "-i", coverPng,
-        "-f", "lavfi", "-t", "1.2", "-i", "anullsrc=r=48000:cl=stereo",
-        "-vf", `scale=${oversampleWidth}:${oversampleHeight}:force_original_aspect_ratio=increase,`
-          + `crop=${oversampleWidth}:${oversampleHeight},zoompan=z='1.0+0.06*on/${Math.round(1.2 * FPS)}'`
-          + `:d=1:s=${OUTPUT_SIZE.width}x${OUTPUT_SIZE.height}:fps=${FPS},format=yuv420p`,
-        "-map", "0:v", "-map", "1:a", "-c:v", "libx264", "-preset", "medium", "-crf", "18",
-        "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "160k", "-shortest", card]);
-      const cardInfo = probe(card);
-      if (Number(cardInfo.width) !== OUTPUT_SIZE.width || Number(cardInfo.height) !== OUTPUT_SIZE.height) {
-        throw new Error(`封面卡尺寸 ${cardInfo.width}x${cardInfo.height}，要求 ${OUTPUT_SIZE.width}x${OUTPUT_SIZE.height}`);
-      }
       const withCover = join(OUT_DIR, `${PROJECT}-with-cover.mp4`);
-      run(FFMPEG, ["-y", "-i", card, "-i", scored,
-        "-filter_complex", "[0:v][0:a][1:v][1:a]concat=n=2:v=1:a=1[v][a]",
-        "-map", "[v]", "-map", "[a]", "-c:v", "libx264", "-preset", "medium", "-crf", "18",
-        "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", withCover]);
-      const withCoverInfo = probe(withCover);
-      if (Number(withCoverInfo.width) !== OUTPUT_SIZE.width || Number(withCoverInfo.height) !== OUTPUT_SIZE.height) {
-        throw new Error(`片头合成尺寸 ${withCoverInfo.width}x${withCoverInfo.height}，要求 ${OUTPUT_SIZE.width}x${OUTPUT_SIZE.height}`);
-      }
-      log(`  ⇢ 封面已合成进片头：${withCover}（封面卡 1.2s + 正片，总时长 ${Number(probe(withCover).duration ?? 0).toFixed(2)}s）`);
+      const { burnFilmCover } = await import("./lib/film-cover-burn.mts");
+      const burn = burnFilmCover({
+        ffmpeg: FFMPEG, ffprobe: FFPROBE, source: scored, output: withCover,
+        width: OUTPUT_SIZE.width, height: OUTPUT_SIZE.height, fps: FPS,
+        card, cover: coverPng, seconds: 1.2, zoom: true,
+      });
+      scored = withCover;
+      reviewMasterIntro = burn.introSeconds;
+      expectedMasterSeconds = burn.durationSec;
+      log(`  ⇢ 封面已合成进片头：${withCover}（${burn.coverFrames} 帧片头，成片 ${burn.outputFrames} 帧）`);
       record({
         stage: "cover-intro", shotId: null, invoked: true, ok: true, cached: false, degraded: false, attempt: 1, ms: 0,
         artifact: withCover,
         evidence: {
-          coverPng, card, withCover,
-          durationSec: Number(probe(withCover).duration ?? 0),
+          coverPng, card, withCover, ...burn,
           note: "封面卡 1.2s（轻微推近）+ 正片；封面不再只是旁挂 PNG"
         }, verdict: null, note: "封面合成进成片片头"
       });
     } catch (error) {
       log(`  ⚠ 封面合成进成片失败：${error instanceof Error ? error.message.slice(0, 160) : String(error)}`);
-      if (QUALITY === "uhd") throw error;
+      throw error;
     }
   }
 }
@@ -6035,6 +6032,10 @@ if (!subtitleSidecar && SUBTITLE_MODE !== "burn" && stageApproved("subtitle")) {
     const timelineOk = doc.checks?.some((check) => check.kind === "timeline_readback" && check.ok === true) === true;
     if (timelineOk) subtitleSidecar = { dir: sidecarDir, srt, ass, manifest, timelineOk };
   }
+}
+if (subtitleSidecar && reviewMasterIntro > 0 && !DRY_RUN) {
+  const { offsetFilmSubtitles } = await import("./lib/film-cover-subtitles.mjs");
+  subtitleSidecar = offsetFilmSubtitles({ sidecar: subtitleSidecar, introSeconds: reviewMasterIntro }).sidecar;
 }
 let softsubFile: string | null = null;
 if (STAGES.has("mux") && subtitleSidecar && existsSync(scored) && !DRY_RUN) {
@@ -6086,6 +6087,9 @@ if (STAGES.has("mux") && subtitleSidecar && existsSync(scored) && !DRY_RUN) {
 
 /* ---------- ⑪ 母版交付 + 终审 ---------- */
 if (STAGES.has("master") && existsSync(scored) && !DRY_RUN) {
+  if (STAGES.has("cover") && (!stageApproved("cover") || !flag("--no-open-with-cover") && !reviewMasterIntro)) {
+    throw new Error("FILM_COVER_APPROVAL_MISSING");
+  }
   rememberInputs("master", [scored]);
 
   const scoredInfo = probe(scored);
@@ -6164,7 +6168,7 @@ if (STAGES.has("master") && existsSync(scored) && !DRY_RUN) {
   const lineage = lineageCheck(chain);
   const enhancementLineageOk = QUALITY !== "uhd" || stageApproved("enhance", sourceIds, history);
   const capabilityStages = (DANMAKU_ENABLED ? ["color", "subtitle", "danmaku", "bgm"] : ["color", "subtitle", "bgm"]) as ReadonlyArray<"color" | "subtitle" | "danmaku" | "bgm">;
-  const capabilityChecks = capabilityStages.map((stage) => {
+  const capabilityChecks: GateCheck[] = capabilityStages.map((stage) => {
     const approved = historyApproved(history, stage);
     return {
       id: `history-${stage}`, pass: approved, hard: QUALITY === "uhd",
@@ -6366,7 +6370,7 @@ if (STAGES.has("master") && existsSync(scored) && !DRY_RUN) {
             const last = subtitleRecords.at(-1)?.evidence as { punctuationOk?: boolean; punctuationDetail?: string } | undefined;
             return Boolean(last?.punctuationOk);
           })()
-          : Boolean(subtitleSidecar?.manifest) && (() => {
+          : subtitleSidecar?.manifest != null && (() => {
             try {
               const doc = JSON.parse(readFileSync(subtitleSidecar.manifest!, "utf8")) as { checks?: Array<{ kind?: string; ok?: boolean; detail?: { hits?: number } }> };
               const entry = (doc.checks ?? []).find((c) => c.kind === "no_punctuation");
@@ -6511,7 +6515,13 @@ if (STAGES.has("master") && existsSync(scored) && !DRY_RUN) {
    * 终审结论要如实说：`✅ 成片` 只在监制放行时出现；未放行时输出 ⚠ + 理由，
    * 避免"文件存在"被读成"已通过"。
    */
-  if (published) log(`✅ 成片（终审放行，score=${verdict.score}）：${deliverablePath}`);
+  if (published) {
+    log(`✅ 成片（终审放行，score=${verdict.score}）：${deliverablePath}`);
+    if (!STAGES.has("deliver")) {
+      const { review } = await stageFilmReviews(deliverablePath);
+      if (review.path) log("逐镜验片 " + review.path);
+    }
+  }
   else if (QUALITY === "uhd") {
     log(`⛔ UHD 母版终审未放行（score=${verdict.score}）：${verdict.reason}\n   审查候选：${reviewFile}（未发布到交付目录）`);
     throw new Error(`UHD 母版终审未放行：${verdict.reason}`);
@@ -6520,6 +6530,38 @@ if (STAGES.has("master") && existsSync(scored) && !DRY_RUN) {
     if (scenePolicy) throw new Error(`${scenePolicy.title} 母版终审未放行，已停止交付派生；审片候选留在工作目录：${reviewFile}`);
     process.exitCode = 6;
   }
+}
+
+async function stageFilmReviews(masterPath: string, variants: Array<{
+  id: string; label: string; path: string; complete?: { path: string; introSeconds: number } | null;
+}> = []) {
+  const title = shotlist.title || PROJECT;
+  const sourceLabel = "合成时间轴";
+  const files: string[] = [];
+  const warnings: string[] = [];
+  const items: Array<import("./lib/film-review.mts").FilmReviewReceipt & { file:string; scope:string }> = [];
+  const forms = [{ scope:"master", file:masterPath, edition:"母版", intro:reviewMasterIntro },
+    ...variants.map(v => ({scope:v.id, file:v.complete?.path ?? v.path, edition:v.label,
+      intro:v.complete?.introSeconds ?? reviewMasterIntro}))];
+  for (const form of forms) {
+    try {
+      const { writeFilmReview, offsetReviewCuts } = await import("./lib/film-review.mts");
+      const receipt = await writeFilmReview({ file:form.file, title, sourceLabel, edition:form.edition,
+        ...(QUALITY === "hd" ? { version: RUN_ID } : {}),
+        cuts:offsetReviewCuts(reviewCuts,form.intro), ffmpeg:FFMPEG, ffprobe:FFPROBE });
+      if (receipt.videoSha256 !== await sha256UhdAsset(form.file) || receipt.sha256 !== await sha256UhdAsset(receipt.path)) {
+        throw new Error("FILM_REVIEW_CONTENT_CHANGED");
+      }
+      items.push({ ...receipt, scope:form.scope, file:publicDeliveryPath(form.file), path:publicDeliveryPath(receipt.path) });
+      files.push(receipt.path);
+      warnings.push(...receipt.warnings.map(warning => form.scope+" · "+warning));
+    } catch (error) {
+      warnings.push(form.scope+" 逐镜验片页生成失败，仍可打开 MP4。");
+      log("⚠ "+warnings[warnings.length-1]+" "+(error instanceof Error ? error.message : String(error)));
+    }
+  }
+  const path = items.find(item => item.scope === "master")?.path ?? items[0]?.path ?? null;
+  return {files, review:{path,items,warnings}};
 }
 
 /* ---------- ⑫ 多风格交付包（step_key: deliver，gate G-DLV1：变体雷同一票否决） ---------- */
@@ -6602,7 +6644,7 @@ if (STAGES.has("deliver") && !DRY_RUN && (QUALITY !== "uhd" || masterApprovedFor
       let variantBgm: { track: string; sha256: string; measuredBpm?: number; gridErrorMs?: number } | null = null;
       try {
         const variantDuration = Number(probe(plan.output).duration ?? 0);
-        const bed = await pickGridCompatibleBed(variantDuration, CUT_GRID, {
+        const bed = await pickGridCompatibleBed(variantDuration, CUT_GRID.map(at => at + reviewMasterIntro), {
           genre: plan.variant.bgmGenre, mood: plan.variant.bgmMood,
         });
         if (bed) {
@@ -6721,7 +6763,8 @@ if (STAGES.has("deliver") && !DRY_RUN && (QUALITY !== "uhd" || masterApprovedFor
   }));
   const coverFile = join(OUT_DIR, `${PROJECT}-cover.png`);
   const withCover = join(OUT_DIR, `${PROJECT}-with-cover.mp4`);
-  const stagedContentAssets = [...new Set([deliverablePath, ...stagedSubtitles,
+  const { files: reviewFiles, review } = await stageFilmReviews(deliverablePath, variantManifest);
+  const stagedContentAssets = [...new Set([...reviewFiles, deliverablePath, ...stagedSubtitles,
     ...variantManifest.flatMap((variant) => [variant.path, ...(variant.cover ? [variant.cover.path] : [])]),
     ...(existsSync(coverFile) ? [coverFile] : []),
     ...(softsubFile ? [softsubFile] : []),
@@ -6755,7 +6798,7 @@ if (STAGES.has("deliver") && !DRY_RUN && (QUALITY !== "uhd" || masterApprovedFor
     variantAxes,
     samples,
     at: stamp()
-  }), ...(QUALITY === "uhd" ? { assets: assetHashes } : {}), quality: {
+  }), review, ...(QUALITY === "uhd" ? { assets: assetHashes } : {}), quality: {
     tier: QUALITY, sourceResolution: SOURCE_RESOLUTION, outputResolution: OUTPUT_RESOLUTION,
     width: OUTPUT_SIZE.width, height: OUTPUT_SIZE.height,
     localEnhancement: QUALITY === "uhd" ? "per-shot, verified receipt in stages.jsonl" : "not requested"

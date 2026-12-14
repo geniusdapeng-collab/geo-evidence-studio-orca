@@ -178,6 +178,7 @@ export interface CoverDesignInput {
    * 禁止第三种"人物小图贴在地标/商品上"——两种主视觉打架，真机被打回三次。
    */
   archetype?: "person-led" | "subject-led";
+  theme?: string;
   brief?: { platform?: string; audience?: string; goal?: string; tone?: string; coverHook?: string } | null;
   /**
    * 平台（ID 或中文别名，如 `douyin` / `抖音` / `抖音/快手`）。
@@ -508,6 +509,7 @@ export function fallbackCoverPlan(
     ? hammer.fontId as CoverFontId
     : null;
   const hammerPalette = Array.isArray(hammer?.palette) ? hammer!.palette.filter((c) => HEX.test(String(c))) : [];
+  const poetry = input.theme === "文化诗词" && input.archetype !== "person-led";
   const sublineFallback = input.character?.name
     ? (isEnglishCoverPlatform(spec)
       ? (durationText ? `${input.character.name} · ${Math.round(seconds)}s` : input.character.name)
@@ -518,14 +520,14 @@ export function fallbackCoverPlan(
     subline: sublineFallback,
     badge: undefined,
     layout: "person-right",
-    background: { shotId: options.heroShotId, atSec: 1.2, treatment: "grade" },
+    background: { shotId: options.heroShotId, atSec: 1.2, treatment: poetry ? "scrim" : "grade" },
     person: { enabled: Boolean(options.personShotId), shotId: options.personShotId, atSec: 1.0, widthRatio: 0.42 },
     typography: {
-      fontId: hammerFont ?? "source-han-heavy",
+      fontId: hammerFont ?? (poetry ? "noto-serif" : "source-han-heavy"),
       headlineSizeRatio: 0.075,
       sublineSizeRatio: 0.034,
-      color: hammerPalette[0] ?? "#FFFFFF",
-      accentColor: hammerPalette[1] ?? options.accentColor ?? "#FFD166",
+      color: hammerPalette[0] ?? (poetry ? "#FFF8E7" : "#FFFFFF"),
+      accentColor: hammerPalette[1] ?? options.accentColor ?? (poetry ? "#B03A2E" : "#FFD166"),
       align: "left"
     },
     rationale: isEnglishCoverPlatform(spec)
