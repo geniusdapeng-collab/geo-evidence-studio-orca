@@ -79,7 +79,15 @@ done
 mkdir -p "$R/scripts"
 cp scripts/migrate.ts scripts/desktop-bootstrap-db.mjs scripts/product-runtime.mjs scripts/vite-product.mjs "$R/scripts/"
 mkdir -p "$R/scripts/tools"
-cp scripts/tools/full-chain-film.mts scripts/tools/compose-film.mts scripts/tools/explainer-run.mts \
+# VIDEO_POST_RUNTIME_ASSETS:BEGIN
+mkdir -p "$R/scripts/tools/lib"
+for post_runtime_asset in full-chain-film.mts compose-film.mts film-voice-artifact.ts \
+  lib/film-review.mts lib/film-cover-burn.mts lib/film-cover-subtitles.mjs; do
+  cp "scripts/tools/$post_runtime_asset" "$R/scripts/tools/$post_runtime_asset"
+  [ -s "$R/scripts/tools/$post_runtime_asset" ] || { echo "后期载荷缺件 $post_runtime_asset"; exit 1; }
+done
+# VIDEO_POST_RUNTIME_ASSETS:END
+cp scripts/tools/explainer-run.mts \
    scripts/tools/whiteboard-film.mts scripts/tools/whiteboard-env-install.mts \
    scripts/tools/enhance-engine-install.mjs "$R/scripts/tools/"
 # Whiteboard source and example inputs are portable; the machine-specific Python

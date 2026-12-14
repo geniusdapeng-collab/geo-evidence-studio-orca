@@ -84,6 +84,14 @@ for d in "${RUNTIME_SOURCE_DIRS[@]}"; do
   copy "$d" "$R/$(dirname "$d")/"
 done
 mkdir -p "$R/scripts"
+# VIDEO_POST_RUNTIME_ASSETS:BEGIN
+mkdir -p "$R/scripts/tools/lib"
+for post_runtime_asset in full-chain-film.mts compose-film.mts film-voice-artifact.ts \
+  lib/film-review.mts lib/film-cover-burn.mts lib/film-cover-subtitles.mjs; do
+  cp "scripts/tools/$post_runtime_asset" "$R/scripts/tools/$post_runtime_asset"
+  [ -s "$R/scripts/tools/$post_runtime_asset" ] || { echo "后期载荷缺件 $post_runtime_asset"; exit 1; }
+done
+# VIDEO_POST_RUNTIME_ASSETS:END
 copy scripts/migrate.ts "$R/scripts/"
 copy scripts/desktop-bootstrap-db.mjs "$R/scripts/"
 copy scripts/product-runtime.mjs "$R/scripts/"

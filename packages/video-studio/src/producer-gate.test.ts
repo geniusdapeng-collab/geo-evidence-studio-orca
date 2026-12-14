@@ -1,10 +1,10 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, expectTypeOf, it } from "vitest";
 import { mkdtempSync, writeFileSync, rmSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { PRODUCER_RUBRICS, buildProducerReviewContract, resolveProducerLlm, reviewStage, type ProducerGateOptions } from "./producer-gate.js";
+import { PRODUCER_RUBRICS, buildProducerReviewContract, resolveProducerLlm, reviewStage, type ProducerGateOptions, type ProducerReviewOptions } from "./producer-gate.js";
 const env = { LLM_BASE_URL: "https://api.example.com", LLM_API_KEY: "k", LLM_MODEL: "judge-1" };
 const dirs: string[] = [];
 const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aD1sAAAAASUVORK5CYII=", "base64");
@@ -26,6 +26,30 @@ function textOptions(extra: Partial<ProducerGateOptions> = {}): ProducerGateOpti
 describe("AI producer evidence gate", () => {
   it("every supported stage has review criteria", () => {
     for (const rubric of Object.values(PRODUCER_RUBRICS)) expect(rubric.every((x) => x.length > 4)).toBe(true);
+  });
+  it("keeps the explicit SFX criteria and the original audio evidence boundary", async () => {
+    const bodies: string[] = [];
+    type MissingRubric = { stage: "sfx"; projectId: string; artifacts: []; deterministic: [] };
+    expectTypeOf<MissingRubric>().not.toMatchTypeOf<ProducerReviewOptions>();
+    expectTypeOf<MissingRubric & { rubric: [] }>().not.toMatchTypeOf<ProducerReviewOptions>();
+    const options = textOptions({ fetchImpl: judge(good, bodies) });
+    const verdict = await reviewStage({ ...options, stage: "sfx", rubric: ["检查切点与音效对应关系"] });
+    expect(verdict.stage).toBe("sfx");
+    expect(bodies[0]).toContain("检查切点与音效对应关系");
+    const unsupported = await reviewStage({ ...options, stage: "sfx", rubric: ["检查响度"],
+      artifacts: [{ path: file("mix.wav", "audio"), kind: "audio" }] });
+    expect(unsupported.status).toBe("unverified");
+    expect(bodies).toHaveLength(1);
+  });
+  it("rejects missing or empty SFX criteria received from untyped JSON before dispatch", async () => {
+    const bodies: string[] = [];
+    const options = textOptions({ fetchImpl: judge(good, bodies) });
+    for (const input of [{}, { rubric: [] }, { rubric: ["  "] }, { rubric: [null] }]) {
+      const verdict = await reviewStage({ ...options, ...JSON.parse(JSON.stringify({ stage: "sfx", ...input })) });
+      expect(verdict).toMatchObject({ stage: "sfx", approved: false, status: "unverified" });
+      expect(verdict.reason).toContain("评审要点");
+    }
+    expect(bodies).toHaveLength(0);
   });
   it("hard failures cannot be overturned by model", async () => {
     const bodies: string[] = [];

@@ -5,13 +5,13 @@ import { join } from "node:path";
 import { spawn } from "node:child_process";
 import { filmReviewContracts, loadOrCreateFilmAuthorContext, reviewFilmStage, storyDateAt, type FilmContractSource } from "./film-contracts.js";
 import { resolveEraProfile } from "./era-profile.js";
-import { buildProducerReviewContract, type ProducerGateOptions, type ProducerVerdict } from "./producer-gate.js";
+import { buildProducerReviewContract, type ProducerGateOptions, type ProducerReviewOptions, type ProducerVerdict } from "./producer-gate.js";
 const dirs: string[] = [];
 function directory(): string { const dir = mkdtempSync(join(tmpdir(), "film-context-")); dirs.push(dir); return dir; }
 afterEach(() => { dirs.splice(0).forEach((dir) => rmSync(dir, { recursive: true, force: true })); });
 const empty = { shotId: "E", scene: "海边空镜，无人物", lighting: "日落天光", environmentProfile: { setting: "exterior", condition: "natural" } };
 const source = (): FilmContractSource => ({ projectId: "project", shots: [structuredClone(empty)], eraProfile: resolveEraProfile({ storyDate: "2026-09-28" }) });
-function approved(options: ProducerGateOptions): ProducerVerdict {
+function approved(options: ProducerReviewOptions): ProducerVerdict {
   return { stage: options.stage, status: "passed", approved: true, score: 91, hardFailures: [], issues: [], suggestions: [], rerun: false,
     via: "llm", ms: 1, reason: "test evidence", degraded: false, contractHash: buildProducerReviewContract(options.contracts!).contractHash };
 }
@@ -88,8 +88,17 @@ describe("full source contracts reach each review", () => {
     expect(v.approved, v.reason).toBe(true); expect(body).toContain("原稿尾部不能遗漏的约束"); expect(body).toContain("authorContracts");
     expect(v.contractHash).toBe(buildProducerReviewContract(filmReviewContracts(s)).contractHash);
   });
+  it("binds the supplied sound effects criteria to the same author contract", async () => {
+    const s = source();
+    const verdict = await reviewFilmStage(s, { ...options(), stage: "sfx", rubric: ["按剪辑点核验音效"] }, async (input) => {
+      expect(input.rubric).toEqual(["按剪辑点核验音效"]);
+      expect(input.contracts).toEqual(filmReviewContracts(s));
+      return approved(input);
+    });
+    expect(verdict).toMatchObject({ stage: "sfx", approved: true });
+  });
   it("rejects unknown shot/project before invoking review", async () => {
-    let calls = 0; const reviewer = async (o: ProducerGateOptions) => { calls++; return approved(o); };
+    let calls = 0; const reviewer = async (o: ProducerReviewOptions) => { calls++; return approved(o); };
     await expect(reviewFilmStage(source(), { ...options(), context: { shotId: "missing" } }, reviewer)).rejects.toThrow("SCOPE_INVALID");
     await expect(reviewFilmStage(source(), { ...options(), projectId: "other" }, reviewer)).rejects.toThrow("PROJECT_MISMATCH");
     expect(calls).toBe(0);
